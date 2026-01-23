@@ -46,11 +46,11 @@ function init(self)
 	
 	timer.delay(0.5, false, function()
 		local mesh1 = load_gltf(model1)
-		cgltf.validate("BoxTex", mesh1)
+		cgltf.cgltf_validate("BoxTex", mesh1.data)
 		tinsert(meshes, mesh1)
 
 		local mesh2 = load_gltf(model2)
-		cgltf.validate("Box", mesh2)
+		cgltf.cgltf_validate("Box", mesh2.data)
 		tinsert(meshes, mesh2)
 	end)
 end

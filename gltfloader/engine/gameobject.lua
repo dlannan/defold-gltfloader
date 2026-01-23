@@ -73,11 +73,11 @@ end
 gameobject.create = function( id, name, pos, rot, scale, parent )
 
 	-- Sometimes the original gameobject name is used
-	if(type(name)=="cdata") then name = ffi.string(name) end 
+	name = tostring(name)
 
-	pos = pos or vmath.vector3(0, -999999, 0)
+	pos = pos or vmath.vector3(0, -math.huge, 0) -- "hides the object" by moving it vertically a long way down.
 	rot = rot or vmath.quat(0, 0, 0, 0)
-	local scale = vmath.vector3(0, 0, 0)
+	scale = scale or vmath.vector3(1, 1, 1)
 
 	gameobject.check()
 	local gobj_index = gameobject.count 
@@ -89,6 +89,8 @@ gameobject.create = function( id, name, pos, rot, scale, parent )
 	gobj.rot 	= rot 
 	gobj.scale 	= scale 
 	gobj.parent = parent or 0		-- Must be an index!!!
+
+	gameobject.all_gameobjects[gobj_index] = gobj
 
 	-- Reverse lookups - will be useful if needed. May add spatial as well.
 	gameobject.lookup_ids[gobj.id]		= gobj_index

@@ -20,6 +20,17 @@ local fmt 			= string.format
 
 ------------------------------------------------------------------------------------------------------------
 
+cgltf_component_type_invalid 	= 0
+cgltf_component_type_r_8		= 1 -- /* BYTE */
+cgltf_component_type_r_8u		= 2 -- /* UNSIGNED_BYTE */
+cgltf_component_type_r_16		= 3 --  /* SHORT */
+cgltf_component_type_r_16u		= 4 -- /* UNSIGNED_SHORT */
+cgltf_component_type_r_32u		= 5 -- /* UNSIGNED_INT */
+cgltf_component_type_r_32f		= 6 -- /* FLOAT */
+cgltf_component_type_max_enum   = 7 
+
+------------------------------------------------------------------------------------------------------------
+
 local gltfloader = {
 	gomeshname 		= "temp",
 	goscriptname 	= "script",
@@ -159,15 +170,15 @@ end
 function gltfloader:processdata( model, gochildname, thisnode, parent )
 
 	--print(model)
-	local thismesh = thisnode.mesh
-	local prims = thismesh.primitives	
-
-	if(prims == nil) then print("No Primitives?"); return end 
+	pprint("-------->>> MESH:", thisnode.mesh)
+	local thismesh = cgltf.get_mesh(model.data, thisnode.mesh.addr)
+	if(thismesh.primitives == nil) then print("No Primitives?"); return end 
 
 	local buffer_data = nil
 	
 	-- collate all primitives (we ignore material separate prims)
-	for pid, prim in ipairs(prims) do
+	for pid = 0, thismesh.primitives_count do
+		local prim = cgltf.get_mesh_primitive(thismesh.addr, pid)
 
 		local verts = nil
 		local uvs = nil
@@ -176,35 +187,26 @@ function gltfloader:processdata( model, gochildname, thisnode, parent )
 		local acc_idx = prim.indices
 		local indices = nil
 		
-		local itype = sg.SG_INDEXTYPE_UINT16
+		local itype = buffer.VALUE_TYPE_UINT16
 
 		if(acc_idx) then 
-			local bv = acc_idx.buffer_view
-			local index_buffer_data = cgltf.cgltf_buffer_view_data(bv)
-
-			local ctype = tonumber(acc_idx.component_type)
+			local accessor = cgltf.get_accessor(model.data, acc_idx)
+			local bv = accessor.buffer_view
+			local ctype = accessor.component_type
 			-- Indices specific - this is default dataset for gltf (I think)
-			if(ctype == cgltf.cgltf_component_type_r_32u) then 
-				indices = ffi.new("uint32_t[?]", acc_idx.count)
-				ffi.copy(indices, index_buffer_data, acc_idx.count * 4)
+			if(ctype == cgltf_component_type_r_32u) then 
+				indices = cgltf.get_buffer_view_index_data(bv, 4)
 				-- geomextension.setdataintstotable( 0, , index_buffer_data, indices)
-				itype = sg.SG_INDEXTYPE_UINT32
+				itype = buffer.VALUE_TYPE_UINT32
 				print("[Warning] 32 bit index buffer")
-			elseif(ctype == cgltf.cgltf_component_type_r_32f) then 
+			elseif(ctype == cgltf_component_type_r_32f) then 
 				print("TODO: Support float buffers")
-			elseif(ctype == cgltf.cgltf_component_type_r_16u or ctype == cgltf.cgltf_component_type_r_16) then 
-				indices = ffi.new("uint16_t[?]", acc_idx.count)
-				ffi.copy(indices, index_buffer_data, acc_idx.count * 2)
-				-- geomextension.setdatashortstotable( 0, acc_idx.count * 2, index_buffer_data, indices)
-			elseif(ctype == cgltf.cgltf_component_type_r_8u or ctype == cgltf.cgltf_component_type_r_8) then 
-				indices = ffi.new("uint16_t[?]", acc_idx.count)
-				local ptr = index_buffer_data
-				local acount = tonumber(acc_idx.count)
-				for i=0, acount-1 do 
-					indices[i] = ptr[i]
-				end
-				itype = sg.SG_INDEXTYPE_UINT16
-				-- geomextension.setdatabytestotable( 0, acc_idx.count, index_buffer_data, indices)
+			elseif(ctype == cgltf_component_type_r_16u or ctype == cgltf_component_type_r_16) then 
+				indices = cgltf.get_buffer_view_index_data(bv, 2)
+				-- geomextension.setdatashortstotable( 0, accessor.count * 2, index_buffer_data, indices)
+			elseif(ctype == cgltf_component_type_r_8u or ctype == cgltf_component_type_r_8) then 
+				indices = cgltf.get_buffer_view_index_data(bv, 1)
+				-- geomextension.setdatabytestotable( 0, accessor.count, index_buffer_data, indices)
 				print("[Warning] 8 bit index buffer")
 			else 
 				print("[Error] Unhandled componentType: "..ctype)
@@ -367,10 +369,10 @@ function gltfloader:makeNodeMeshes( model, parent, node )
 	-- Parent this mesh to the incoming node 
 	gameobject.set_parent(gochild, parent)
 	
-	if(thisnode.children ~= nil) then 
-		local ccount = tonumber(thisnode.children_count)
+	if(thisnode.children) then 
+		local ccount = thisnode.children_count
 		for i = 0, ccount - 1 do 
-			local child = thisnode.children[i]
+			local child = cgltf.get_node_child(model.data, thisnode.addr, i)
 			self:makeNodeMeshes( model, gochild, child)
 		end 
 	end
@@ -504,9 +506,7 @@ function gltf_parse_materials(model)
 	local num_materials =  cgltf.get_materials_count(model.data)
 	pprint(num_materials)
 	for i = 0, num_materials - 1 do
-		local gltf_mat = {}
-		cgltf.get_material(model.data, i, gltf_mat)
-		pprint(gltf_mat)
+		local gltf_mat = cgltf.get_material(model.data, i)
         local scene_mat = {}
         scene_mat.is_metallic = gltf_mat.has_pbr_metallic_roughness
         if (scene_mat.is_metallic == 1) then
@@ -553,15 +553,13 @@ function gltf_parse_meshes(model)
 
 	model.scene.num_meshes = cgltf.get_meshes_count(model.data)
     for mesh_index = 0, model.scene.num_meshes-1 do
-		local gltf_mesh = {}
-		cgltf.get_mesh(model.data, mesh_index, gltf_mesh)
+		local gltf_mesh = cgltf.get_mesh_index(model.data, mesh_index)
 
 		local mesh = { primitives = {} }
         mesh.first_primitive = 1
-        mesh.num_primitives = tonumber(gltf_mesh.primitives_count)
-        for prim_index = 0,  mesh.num_primitives-1 do
-			local gltf_prim = {}
-			cgltf.get_mesh_primitive(gltf_mesh.addr, prim_index, gltf_prim)
+        mesh.num_primitives = gltf_mesh.primitives_count
+		for prim_index = 0,  mesh.num_primitives-1 do
+			local gltf_prim = cgltf.get_mesh_primitive(gltf_mesh.addr, prim_index)
 			local mat_handle = get_addr(gltf_prim.material)
             local prim = {
 				prim = gltf_prim,
@@ -591,17 +589,15 @@ local function gltf_parse_nodes(model, node)
 	local gltf = model.data
 	local nodes_count  = node.children_count
 	for node_index = 0, nodes_count-1 do
-		local gltf_node = {}
-		pprint(node)
-		cgltf.get_node_child(node.addr, node_index, gltf_node)
+		local gltf_node = cgltf.get_node_child(model.data, node.addr, node_index)
 		gltf_node.parent = node
 		gltf_parse_nodes(model, gltf_node)
     end
 
-	if (node.mesh ~= nil) then 
-		local newnode = {}
-		newnode.name = tostring(node.name or "")
-		newnode.mesh = model.meshes_map[get_addr(node.mesh)]
+	if (get_addr(node.mesh)) then 
+		pprint(node.mesh)
+		local newnode = cgltf.get_mesh(gltf, node.mesh)
+		-- newnode.mesh = model.meshes_map[get_addr(node.mesh)]
 		newnode.transform = build_transform_for_gltf_node(node)
 		tinsert(model.scene.nodes, newnode)
 	end
@@ -682,8 +678,7 @@ function gltfloader:load_gltf( assetfilename, asset, disableaabb )
 	local gltf = model.data
 	model.scene.nodes_count  = cgltf.get_scene_nodes_count(gltf)
 	for i=0, model.scene.nodes_count-1 do
-		local node = {}
-		cgltf.get_scene_node(gltf, i, node)
+		local node = cgltf.get_scene_node(gltf, i)
 		gltf_parse_nodes(model, node)
 	end
 
@@ -698,7 +693,6 @@ function gltfloader:load_gltf( assetfilename, asset, disableaabb )
 
 	if(asset.format == "gltf" or asset.format == "glb") then 
 		asset.go = gameobject.create( nil, asset.name )
-
 		self:load( model, model.scene, asset.go, asset.name)
 
 		-- local mesh, scene = gltf:load(assetfilename, asset.go, asset.name)
@@ -755,7 +749,7 @@ function gltfloader:load_gltf( assetfilename, asset, disableaabb )
 	-- model.states_tbl = states
 
 	-- This releases cgltf data
-	model.data = nil
+	-- model.data = nil -- need this for validation!!
 
 	return model
 end

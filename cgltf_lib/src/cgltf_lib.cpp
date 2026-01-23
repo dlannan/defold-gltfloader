@@ -73,6 +73,13 @@ static int DumpGLTFInfo(lua_State* L)
     return 0;
 }
 
+static void make_name( char *group, char * name, int id )
+{
+    name = new char[64];
+    memset(name, 0, 64);
+    sprintf(name, "%s%03d", group, id );
+}
+
 // Open a gltf file
 static int lib_cgltf_parse_file(lua_State* L)
 {
@@ -163,7 +170,9 @@ static int lib_get_image(lua_State *L) {
 
 static int lib_get_image_name(lua_State *L) {
     cgltf_image * img = (cgltf_image *)lua_touserdata(L, 1);
-    lua_pushstring(L, img->name);
+
+    char *name = img->name;
+    lua_pushstring(L, name);
     return 1;
 }
 
@@ -185,6 +194,59 @@ static int lib_get_buffer_view_size(lua_State *L) {
     return 1;
 }
 
+static int lib_get_buffer_view_index_data(lua_State *L) {
+    cgltf_buffer_view * bv = (cgltf_buffer_view *)lua_touserdata(L, 1);
+    int datasize = lua_tonumber(L, 2);
+
+    printf("BV Size: %d  BV Offset %d  BV Stride %d\n", (int)bv->size, (int)bv->offset, (int)bv->stride);
+    if(bv) {
+        uint8_t *data = (uint8_t *)cgltf_buffer_view_data(bv);
+        lua_newtable(L);
+        switch(datasize) {
+            case 1: {
+                int count = bv->size;
+                uint8_t *dataptr = (uint8_t*)data;
+                for(int i=0; i<count; ) {
+                    lua_pushinteger(L, i);
+                    lua_pushinteger(L, dataptr[i]);
+                    lua_settable(L, -3);
+                }
+            }
+            break;
+            case 2: {
+                int count = bv->size/2;  // Default is uint16
+                uint16_t *dataptr = (uint16_t*)data;
+                for(int i=0; i<count; ) {
+                    lua_pushinteger(L, i);
+                    lua_pushinteger(L, (int)dataptr[i]);
+                    lua_settable(L, -3);
+                }
+            }
+            break;
+            case 4: {
+                int count = bv->size/4; 
+                uint32_t *dataptr = (uint32_t*)data;
+                for(int i=0; i<count; )
+                {
+                    lua_pushinteger(L, i);
+                    lua_pushinteger(L, dataptr[i]);
+                    lua_settable(L, -3);
+                }
+            }
+            break;
+            default:
+                printf("[Error] Primitive buffer invalid data size: %d\n", datasize);
+                lua_pushnil(L);
+        }
+    }
+    else {
+        printf("[Error] Primitive buffer invalid buffer_view.\n");
+        lua_pushnil(L);
+    }
+
+    return 1;
+}
+
 static int lib_get_textures_count(lua_State *L) {
     cgltf_data * data = (cgltf_data *)lua_touserdata(L, 1);
     lua_pushnumber(L, data->textures_count);
@@ -201,7 +263,8 @@ static int lib_get_texture(lua_State *L) {
 
 static int lib_get_texture_name(lua_State *L) {
     cgltf_texture * tex = (cgltf_texture *)lua_touserdata(L, 1);
-    lua_pushstring(L, tex->name);
+    char *name = tex->name;
+    lua_pushstring(L, name);
     return 1;
 }
 
@@ -220,64 +283,70 @@ static int lib_get_materials_count(lua_State *L) {
 static int lib_get_material(lua_State *L) {
     cgltf_data * data = (cgltf_data *)lua_touserdata(L, 1);
     int i = lua_tonumber(L, 2);
-    luaL_checktype(L, 3, LUA_TTABLE);
+    lua_newtable(L);
     cgltf_material * mat = &data->materials[i];
 
     lua_pushstring(L, "addr" );
     lua_pushlightuserdata(L, mat);
-    lua_settable(L, 3);
+    lua_settable(L, -3);
+
+    char *name = mat->name;
+    if(name == nullptr) {
+        int mat_id = cgltf_material_index(data, mat);
+        make_name(name, "mat_", mat_id);
+    }
 
     lua_pushstring(L, "name" );
-    lua_pushstring(L, mat->name);
-    lua_settable(L, 3);
+    lua_pushstring(L, name);
+    lua_settable(L, -3);
 
     lua_pushstring(L, "alpha_mode" );
     lua_pushinteger(L, (int)mat->alpha_mode);
-    lua_settable(L, 3);
+    lua_settable(L, -3);
 
     lua_pushstring(L, "alpha_cutoff" );
     lua_pushnumber(L, mat->alpha_cutoff);
-    lua_settable(L, 3);
+    lua_settable(L, -3);
 
     lua_pushstring(L, "double_sided" );
     lua_pushboolean(L, mat->double_sided);
-    lua_settable(L, 3);
+    lua_settable(L, -3);
 
     lua_pushstring(L, "has_pbr_metallic_roughness" );
     lua_pushboolean(L, mat->has_pbr_metallic_roughness);
-    lua_settable(L, 3);
+    lua_settable(L, -3);
 
     lua_pushstring(L, "has_pbr_specular_glossiness" );
     lua_pushboolean(L, mat->has_pbr_specular_glossiness);
-    lua_settable(L, 3);
+    lua_settable(L, -3);
 
     lua_pushstring(L, "has_specular" );
     lua_pushboolean(L, mat->has_specular);
-    lua_settable(L, 3);
+    lua_settable(L, -3);
 
     lua_pushstring(L, "has_emissive_strength" );
     lua_pushboolean(L, mat->has_emissive_strength);
-    lua_settable(L, 3);
+    lua_settable(L, -3);
 
     lua_pushstring(L, "base_color_texture" );
     lua_pushlightuserdata(L, mat->pbr_metallic_roughness.base_color_texture.texture);
-    lua_settable(L, 3);
+    lua_settable(L, -3);
 
     lua_pushstring(L, "metallic_roughness_texture" );
     lua_pushlightuserdata(L, mat->pbr_metallic_roughness.metallic_roughness_texture.texture);
-    lua_settable(L, 3);
+    lua_settable(L, -3);
 
     lua_pushstring(L, "normal_texture" );
     lua_pushlightuserdata(L, mat->normal_texture.texture);
-    lua_settable(L, 3);
+    lua_settable(L, -3);
 
     lua_pushstring(L, "occlusion_texture" );
     lua_pushlightuserdata(L, mat->occlusion_texture.texture);
-    lua_settable(L, 3);
+    lua_settable(L, -3);
 
     lua_pushstring(L, "emissive_texture" );
     lua_pushlightuserdata(L, mat->emissive_texture.texture);
-    lua_settable(L, 3);
+    lua_settable(L, -3);
 
     lua_pushstring(L, "base_color_factor");
     lua_newtable(L);
@@ -295,15 +364,15 @@ static int lib_get_material(lua_State *L) {
         lua_pushnumber(L, mat->pbr_metallic_roughness.base_color_factor[3]);
         lua_settable(L, -3);
 
-    lua_settable(L, 3);
+    lua_settable(L, -3);
 
     lua_pushstring(L, "metallic_factor");  
     lua_pushnumber(L, mat->pbr_metallic_roughness.metallic_factor); 
-    lua_settable(L, 3);
+    lua_settable(L, -3);
 
     lua_pushstring(L, "roughness_factor");  
     lua_pushnumber(L, mat->pbr_metallic_roughness.roughness_factor); 
-    lua_settable(L, 3);
+    lua_settable(L, -3);
 
     lua_pushstring(L, "emissive_factor");
     lua_newtable(L);
@@ -318,8 +387,8 @@ static int lib_get_material(lua_State *L) {
         lua_pushnumber(L, mat->emissive_factor[2]);
         lua_settable(L, -3);
 
-    lua_settable(L, 3);    
-    return 0;
+    lua_settable(L, -3);    
+    return 1;
 }
 
 static int lib_get_meshes_count(lua_State *L) {
@@ -328,52 +397,74 @@ static int lib_get_meshes_count(lua_State *L) {
     return 1;
 }
 
-static int lib_get_mesh(lua_State *L) {
-    cgltf_data * data = (cgltf_data *)lua_touserdata(L, 1);
-    int i = lua_tonumber(L, 2);
-    luaL_checktype(L, 3, LUA_TTABLE);
-    cgltf_mesh * mesh = &data->meshes[i];
-
+static void addMesh(lua_State *L, cgltf_data *data, cgltf_mesh *mesh)
+{
     lua_pushstring(L, "addr" );
     lua_pushlightuserdata(L, mesh);
-    lua_settable(L, 3);
+    lua_settable(L, -3);
+
+    char *name = mesh->name;
+    if(name == nullptr) {
+        int mesh_id = cgltf_mesh_index(data, mesh);
+        make_name(name, "mesh_", mesh_id);
+    }
 
     lua_pushstring(L, "name" );
-    lua_pushstring(L, mesh->name);
-    lua_settable(L, 3);
+    lua_pushstring(L, name);
+    lua_settable(L, -3);
 
     lua_pushstring(L, "primitives_count" );
     lua_pushinteger(L, mesh->primitives_count);
-    lua_settable(L, 3);
+    lua_settable(L, -3);
 
-    return 0;
+    lua_pushstring(L, "primitives" );
+    lua_pushlightuserdata(L, mesh->primitives);
+    lua_settable(L, -3);
+}
+
+static int lib_get_mesh_index(lua_State *L) {
+    cgltf_data * data = (cgltf_data *)lua_touserdata(L, 1);
+    int i = lua_tonumber(L, 2);   
+    cgltf_mesh * mesh = &data->meshes[i];
+    lua_newtable(L);
+    addMesh(L, data, mesh);
+    return 1;
+}
+
+static int lib_get_mesh(lua_State *L) {
+    cgltf_data * data = (cgltf_data *)lua_touserdata(L, 1);
+    cgltf_mesh * mesh = (cgltf_mesh *)lua_touserdata(L, 2);
+    lua_newtable(L);
+    addMesh(L, data, mesh);
+    return 1;
 }
 
 static int lib_get_mesh_primitive(lua_State *L) {
     cgltf_mesh * mesh = (cgltf_mesh *)lua_touserdata(L, 1);
     int i = lua_tonumber(L, 2);
-    luaL_checktype(L, 3, LUA_TTABLE);
+
+    lua_newtable(L);
     cgltf_primitive * prim = &mesh->primitives[i];
 
     lua_pushstring(L, "addr" );
     lua_pushlightuserdata(L, prim);
-    lua_settable(L, 3);
+    lua_settable(L, -3);
 
     lua_pushstring(L, "indices" );
     lua_pushlightuserdata(L, prim->indices);
-    lua_settable(L, 3);
+    lua_settable(L, -3);
 
     lua_pushstring(L, "material" );
     lua_pushlightuserdata(L, prim->material);
-    lua_settable(L, 3);    
+    lua_settable(L, -3);    
 
     lua_pushstring(L, "type" );
     lua_pushinteger(L, prim->type);
-    lua_settable(L, 3);
+    lua_settable(L, -3);
 
     lua_pushstring(L, "attributes_count");
     lua_pushinteger(L, prim->attributes_count);
-    lua_settable(L, 3);
+    lua_settable(L, -3);
 
     lua_pushstring(L, "attributes");
     lua_newtable(L);
@@ -398,9 +489,9 @@ static int lib_get_mesh_primitive(lua_State *L) {
         lua_settable(L, -3);
     }
 
-    lua_settable(L, 3);
+    lua_settable(L, -3);
 
-    return 0;    
+    return 1;    
 }
 
 static int lib_get_scene_nodes_count(lua_State *L) {
@@ -409,32 +500,38 @@ static int lib_get_scene_nodes_count(lua_State *L) {
     return 1;
 }
 
-static void addNodeData(lua_State *L, cgltf_node *node)
+static void addNodeData(lua_State *L, cgltf_data *data, cgltf_node *node)
 {
     
     lua_pushstring(L, "addr" );
     lua_pushlightuserdata(L, node);
-    lua_settable(L, 3);
+    lua_settable(L, -3);
+
+    char *name = node->name;
+    if(name == nullptr) {
+        int node_id = cgltf_node_index(data, node);
+        make_name(name, "node_", node_id);
+    }
 
     lua_pushstring(L, "name" );
-    lua_pushstring(L, node->name);
-    lua_settable(L, 3);
+    lua_pushstring(L, name);
+    lua_settable(L, -3);
 
     lua_pushstring(L, "has_translation" );
     lua_pushboolean(L, node->has_translation);
-    lua_settable(L, 3);
+    lua_settable(L, -3);
 
     lua_pushstring(L, "has_rotation" );
     lua_pushboolean(L, node->has_rotation);
-    lua_settable(L, 3);
+    lua_settable(L, -3);
 
     lua_pushstring(L, "has_scale" );
     lua_pushboolean(L, node->has_scale);
-    lua_settable(L, 3);
+    lua_settable(L, -3);
 
     lua_pushstring(L, "has_matrix" );
     lua_pushboolean(L, node->has_matrix);
-    lua_settable(L, 3);
+    lua_settable(L, -3);
 
     lua_pushstring(L, "translation");
     lua_newtable(L);
@@ -449,7 +546,7 @@ static void addNodeData(lua_State *L, cgltf_node *node)
         lua_pushnumber(L, node->translation[2]);
         lua_settable(L, -3);
 
-    lua_settable(L, 3);   
+    lua_settable(L, -3);   
 
     lua_pushstring(L, "rotation");
     lua_newtable(L);
@@ -467,7 +564,7 @@ static void addNodeData(lua_State *L, cgltf_node *node)
         lua_pushnumber(L, node->rotation[3]);
         lua_settable(L, -3);
 
-    lua_settable(L, 3);   
+    lua_settable(L, -3);   
 
     lua_pushstring(L, "scale");
     lua_newtable(L);
@@ -482,7 +579,7 @@ static void addNodeData(lua_State *L, cgltf_node *node)
         lua_pushnumber(L, node->scale[2]);
         lua_settable(L, -3);
 
-    lua_settable(L, 3);   
+    lua_settable(L, -3);   
 
     lua_pushstring(L, "matrix");
     lua_newtable(L);    
@@ -491,48 +588,120 @@ static void addNodeData(lua_State *L, cgltf_node *node)
         lua_pushnumber(L, node->matrix[i]);
         lua_settable(L, -3);
     }
-    lua_settable(L, 3);   
+    lua_settable(L, -3);   
 
     lua_pushstring(L, "mesh" );
     lua_pushlightuserdata(L, node->mesh);
-    lua_settable(L, 3);
+    lua_settable(L, -3);
 
     lua_pushstring(L, "skin" );
     lua_pushlightuserdata(L, node->skin);
-    lua_settable(L, 3);
+    lua_settable(L, -3);
 
     lua_pushstring(L, "camera" );
     lua_pushlightuserdata(L, node->camera);
-    lua_settable(L, 3);    
+    lua_settable(L, -3);    
 
     lua_pushstring(L, "light" );
     lua_pushlightuserdata(L, node->light);
-    lua_settable(L, 3);   
+    lua_settable(L, -3);   
 
     lua_pushstring(L, "children_count" );
     lua_pushinteger(L, node->children_count);
-    lua_settable(L, 3);
+    lua_settable(L, -3);
 }
 
 
 static int lib_get_scene_node(lua_State *L) {
     cgltf_data * data = (cgltf_data *)lua_touserdata(L, 1);
     int i = lua_tonumber(L, 2);
-    luaL_checktype(L, 3, LUA_TTABLE);
+    lua_newtable(L);
     cgltf_node * node = data->scene->nodes[i];
-
-    addNodeData(L, node);
-    return 0;
+    addNodeData(L, data, node);
+    return 1;
 }
 
 static int lib_get_node_child(lua_State *L) {
-    cgltf_node * data = (cgltf_node *)lua_touserdata(L, 1);
-    int i = lua_tonumber(L, 2);
-    luaL_checktype(L, 3, LUA_TTABLE);
-    cgltf_node * node = data->children[i];
+    cgltf_data * data = (cgltf_data *)lua_touserdata(L, 1);
+    cgltf_node * pnode = (cgltf_node *)lua_touserdata(L, 2);
+    int i = lua_tonumber(L, 3);
+    lua_newtable(L);
+    cgltf_node * node = pnode->children[i];
 
-    addNodeData(L, node);
-    return 0;
+    addNodeData(L, data, node);
+    return 1;
+}
+
+static int lib_get_accessor(lua_State *L) {
+    cgltf_data * data = (cgltf_data *)lua_touserdata(L, 1);
+    cgltf_accessor * acc = (cgltf_accessor *)lua_touserdata(L, 2);
+    lua_newtable(L);
+
+    lua_pushstring(L, "addr" );
+    lua_pushlightuserdata(L, acc);
+    lua_settable(L, -3);
+
+    char *name = acc->name;
+    if(name == nullptr) {
+        int acc_id = cgltf_accessor_index(data, acc);
+        make_name(name, "acc_", acc_id);
+    }
+
+    lua_pushstring(L, "name" );
+    lua_pushstring(L, name);
+    lua_settable(L, -3);
+
+    lua_pushstring(L, "component_type" );
+    lua_pushinteger(L, (int)acc->component_type);
+    lua_settable(L, -3);
+
+    lua_pushstring(L, "normalized" );
+    lua_pushboolean(L, acc->normalized);
+    lua_settable(L, -3);    
+
+    lua_pushstring(L, "type" );
+    lua_pushinteger(L, (int)acc->type);
+    lua_settable(L, -3);
+
+    lua_pushstring(L, "offset" );
+    lua_pushinteger(L, (int)acc->offset);
+    lua_settable(L, -3);
+
+    lua_pushstring(L, "stride" );
+    lua_pushinteger(L, (int)acc->stride);
+    lua_settable(L, -3);
+
+    lua_pushstring(L, "buffer_view" );
+    lua_pushlightuserdata(L, acc->buffer_view);
+    lua_settable(L, -3);    
+
+    lua_pushstring(L, "has_min" );
+    lua_pushboolean(L, acc->has_min);
+    lua_settable(L, -3);    
+
+    lua_pushstring(L, "has_max" );
+    lua_pushboolean(L, acc->has_max);
+    lua_settable(L, -3);    
+
+    lua_pushstring(L, "min");
+    lua_newtable(L);    
+    for(int i=0; i<16; i++) {
+        lua_pushinteger(L, i);
+        lua_pushnumber(L, acc->min[i]);
+        lua_settable(L, -3);
+    }
+    lua_settable(L, -3);   
+
+    lua_pushstring(L, "max");
+    lua_newtable(L);    
+    for(int i=0; i<16; i++) {
+        lua_pushinteger(L, i);
+        lua_pushnumber(L, acc->max[i]);
+        lua_settable(L, -3);
+    }
+    lua_settable(L, -3);   
+
+    return 1;
 }
 
 // Functions exposed to Lua
@@ -542,7 +711,7 @@ static const luaL_reg Module_methods[] =
     {"cgltf_load_buffers", lib_cgltf_load_buffers},
     {"cgltf_validate", lib_cgltf_validate},
     {"cgltf_buffer_view_data", lib_cgltf_buffer_view_data},
-
+    
     {"get_images_count", lib_get_images_count},
     {"get_image", lib_get_image},
     {"get_image_name", lib_get_image_name},
@@ -550,6 +719,7 @@ static const luaL_reg Module_methods[] =
     {"get_image_buffer_view", lib_get_image_bufferview},
 
     {"get_buffer_view_size", lib_get_buffer_view_size},
+    {"get_buffer_view_index_data", lib_get_buffer_view_index_data},
 
     {"get_textures_count", lib_get_textures_count},
     {"get_texture", lib_get_texture},
@@ -560,6 +730,7 @@ static const luaL_reg Module_methods[] =
     {"get_material", lib_get_material},
 
     {"get_meshes_count", lib_get_meshes_count},
+    {"get_mesh_index", lib_get_mesh_index},
     {"get_mesh", lib_get_mesh},
 
     {"get_mesh_primitive", lib_get_mesh_primitive},
@@ -567,6 +738,8 @@ static const luaL_reg Module_methods[] =
     {"get_scene_nodes_count", lib_get_scene_nodes_count},
     {"get_scene_node", lib_get_scene_node},
     {"get_node_child", lib_get_node_child},
+
+    {"get_accessor", lib_get_accessor},
 
     {"dump_info", DumpGLTFInfo},
     {0, 0}
